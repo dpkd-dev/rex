@@ -117,6 +117,14 @@ func TestCompile(t *testing.T) {
 				"2 match\n",
 		},
 		{
+			name:    "class",
+			pattern: "[a-c]x",
+			want: "start 0\n" +
+				"0 class 'a'-'c' -> 1\n" +
+				"1 rune 'x' -> 2\n" +
+				"2 match\n",
+		},
+		{
 			name:    "star in the middle of a concat",
 			pattern: "ab*c",
 			want: "start 0\n" +

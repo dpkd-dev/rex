@@ -52,14 +52,16 @@ func (m *machine) add(list []*State, s *State) []*State {
 }
 
 // consumes reports whether state s accepts rune r as its next input. Only
-// states that read input (opRune, opAny) can return true; the others never
-// sit in a state list waiting for input, except opMatch, which takes none.
+// states that read input (opRune, opAny, opClass) can return true; the others
+// never sit in a state list waiting for input, except opMatch, which takes none.
 func (s *State) consumes(r rune) bool {
 	switch s.Op {
 	case opRune:
 		return s.R == r
 	case opAny:
 		return r != '\n'
+	case opClass:
+		return s.Class.contains(r)
 	}
 	return false
 }

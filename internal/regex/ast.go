@@ -35,6 +35,13 @@ type Literal struct {
 // regex flavors (including Go's, unless the s flag is set).
 type Any struct{}
 
+// Class matches any one rune in a character class, such as [a-z] or \d.
+// Negated classes like [^a] are stored already negated, so the matcher never
+// needs to know about negation.
+type Class struct {
+	Ranges charClass
+}
+
 // Concat matches each of Subs in order. It always has at least two elements;
 // the parser returns the single element itself instead of a one-element Concat.
 type Concat struct {
@@ -66,6 +73,8 @@ type Quest struct {
 func (Empty) String() string { return "empty" }
 
 func (Any) String() string { return "any" }
+
+func (n Class) String() string { return "class{" + n.Ranges.String() + "}" }
 
 // Runes are quoted so that a literal ',' or '{' can't be confused with the
 // punctuation of the String format.

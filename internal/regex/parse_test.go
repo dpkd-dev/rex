@@ -66,6 +66,35 @@ func TestParse(t *testing.T) {
 		{"newline escape", `\n`, `'\n'`},
 		{"tab escape", `\t`, `'\t'`},
 		{"other control escapes", `\a\f\r\v`, `cat{'\a','\f','\r','\v'}`},
+
+		// Character classes are stored sorted and merged, so these strings
+		// also show the normalization.
+		{"class of three letters merges", "[abc]", "class{'a'-'c'}"},
+		{"class is sorted", "[ca]", "class{'a','c'}"},
+		{"ranges and singles", "[a-z0-9_]", "class{'0'-'9','_','a'-'z'}"},
+		{"overlapping ranges merge", "[a-mf-z]", "class{'a'-'z'}"},
+		{"touching ranges merge", "[a-mn-z]", "class{'a'-'z'}"},
+		{"duplicates merge", "[aaa]", "class{'a'}"},
+		{"negated class", "[^a]", `class{'\x00'-'` + "`" + `','b'-'\U0010ffff'}`},
+		{"close bracket first is literal", "[]a]", "class{']','a'}"},
+		{"close bracket first after caret", "[^]a]", `class{'\x00'-'\\','^'-'` + "`" + `','b'-'\U0010ffff'}`},
+		{"dash last is literal", "[a-]", "class{'-','a'}"},
+		{"dash first is literal", "[-a]", "class{'-','a'}"},
+		{"caret not first is literal", "[a^]", "class{'^','a'}"},
+		{"metacharacters are literal in class", "[.*+?()|{}$]", "class{'$','('-'+','.','?','{'-'}'}"},
+		{"open bracket in class", "[[]", "class{'['}"},
+		{"escaped close bracket", `[\]]`, "class{']'}"},
+		{"escaped dash", `[a\-z]`, "class{'-','a','z'}"},
+		{"escape as range end", `[!-\/]`, "class{'!'-'/'}"},
+		{"multi-byte range", "[é-ü]", "class{'é'-'ü'}"},
+		{"quantified class", "[ab]+", "plus{class{'a'-'b'}}"},
+		{"digit shorthand", `\d`, "class{'0'-'9'}"},
+		{"word shorthand", `\w`, "class{'0'-'9','A'-'Z','_','a'-'z'}"},
+		{"space shorthand", `\s`, `class{'\t'-'\n','\f'-'\r',' '}`},
+		{"negated digit shorthand", `\D`, `class{'\x00'-'/',':'-'\U0010ffff'}`},
+		{"shorthand in class", `[\dx]`, "class{'0'-'9','x'}"},
+		{"negated shorthand in negated class", `[^\D]`, "class{'0'-'9'}"},
+		{"close bracket outside class is literal", "a]", "cat{'a',']'}"},
 		{"deep nesting within the limit", strings.Repeat("(", 1000) + "a" + strings.Repeat(")", 1000), "'a'"},
 	}
 	for _, tc := range tests {
@@ -123,12 +152,25 @@ func TestParseErrors(t *testing.T) {
 		{"escaped non-ASCII rune", `\é`, 0, `invalid escape sequence \é`},
 		{"word boundary not supported", `\b`, 0, `invalid escape sequence \b`},
 
+		// Character classes
+		{"open bracket alone", "[", 0, "missing closing ]"},
+		{"empty brackets", "[]", 0, "missing closing ]"},
+		{"empty negated brackets", "[^]", 0, "missing closing ]"},
+		{"unclosed class", "x[abc", 1, "missing closing ]"},
+		{"unclosed class inside a group", "(a[)", 2, "missing closing ]"},
+		{"reversed range", "[z-a]", 1, "invalid character class range z-a"},
+		{"shorthand as range start", `[\d-z]`, 1, `invalid character class range \d-z`},
+		{"shorthand as range end", `[a-\d]`, 1, `invalid character class range a-\d`},
+		{"POSIX class", "[[:alpha:]]", 1, "POSIX character classes like [:alpha:] are not supported"},
+		{"unknown escape in class", `[a\q]`, 2, `invalid escape sequence \q`},
+		{"trailing backslash in class", `[a\`, 2, "trailing backslash at end of pattern"},
+		{"invalid UTF-8 in class", "[a\xff]", 2, "invalid UTF-8"},
+
 		// Metacharacters are rejected until their milestone implements them.
-		{"brackets not supported yet", "[a]", 0, "'[' is not supported yet"},
 		{"braces not supported yet", "a{2}", 1, "'{' is not supported yet"},
 		{"caret not supported yet", "^a", 0, "'^' is not supported yet"},
 		{"dollar not supported yet", "a$", 1, "'$' is not supported yet"},
-		{"unsupported inside a group", "(a[)", 2, "'[' is not supported yet"},
+		{"unsupported inside a group", "(a$)", 2, "'$' is not supported yet"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -14,6 +14,8 @@ const (
 	opRune opcode = iota
 	// opAny consumes any one input rune except '\n', then moves to Out.
 	opAny
+	// opClass consumes one input rune in State.Class, then moves to Out.
+	opClass
 	// opNop consumes nothing and moves to Out (an "epsilon" transition).
 	opNop
 	// opSplit consumes nothing and moves to both Out and Out1 at once.
@@ -28,11 +30,12 @@ const (
 // In Thompson's construction every state has at most two outgoing arrows, so
 // two pointer fields are enough. Only opSplit uses Out1.
 type State struct {
-	Op   opcode
-	R    rune
-	Out  *State
-	Out1 *State
-	id   int // index in prog.states; lets the matcher track states in a slice
+	Op    opcode
+	R     rune      // for opRune
+	Class charClass // for opClass
+	Out   *State
+	Out1  *State
+	id    int // index in prog.states; lets the matcher track states in a slice
 }
 
 // prog is a compiled NFA: the start state plus every state, indexed by id.
@@ -95,6 +98,12 @@ func (c *compiler) compile(n Node) frag {
 	case Any:
 		//  start --any rune but '\n'--> (dangling)
 		s := c.newState(opAny)
+		return frag{start: s, out: []**State{&s.Out}}
+
+	case Class:
+		//  start --any rune in the class--> (dangling)
+		s := c.newState(opClass)
+		s.Class = n.Ranges
 		return frag{start: s, out: []**State{&s.Out}}
 
 	case Concat:
@@ -199,6 +208,8 @@ func (p *prog) dump() string {
 			fmt.Fprintf(&b, "%d rune %s -> %d\n", s.id, strconv.QuoteRune(s.R), s.Out.id)
 		case opAny:
 			fmt.Fprintf(&b, "%d any -> %d\n", s.id, s.Out.id)
+		case opClass:
+			fmt.Fprintf(&b, "%d class %s -> %d\n", s.id, s.Class, s.Out.id)
 		case opNop:
 			fmt.Fprintf(&b, "%d nop -> %d\n", s.id, s.Out.id)
 		case opSplit:
