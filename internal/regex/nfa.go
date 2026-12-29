@@ -61,6 +61,10 @@ type prog struct {
 type frag struct {
 	start *State
 	out   []**State
+
+	// nullable reports whether the fragment can match the empty string,
+	// such as a*, (a|) or ^. Star needs to know this; see star.
+	nullable bool
 }
 
 // patch points every dangling arrow in out at s.
@@ -94,7 +98,7 @@ func (c *compiler) compile(n Node) frag {
 	case Empty:
 		// A state that consumes nothing, with one dangling arrow.
 		s := c.newState(opNop)
-		return frag{start: s, out: []**State{&s.Out}}
+		return frag{start: s, out: []**State{&s.Out}, nullable: true}
 
 	case Literal:
 		//  start --R--> (dangling)
@@ -115,11 +119,11 @@ func (c *compiler) compile(n Node) frag {
 
 	case Begin:
 		s := c.newState(opBegin)
-		return frag{start: s, out: []**State{&s.Out}}
+		return frag{start: s, out: []**State{&s.Out}, nullable: true}
 
 	case End:
 		s := c.newState(opEnd)
-		return frag{start: s, out: []**State{&s.Out}}
+		return frag{start: s, out: []**State{&s.Out}, nullable: true}
 
 	case Concat:
 		// Compile each part, and point each part's dangling arrows at the
@@ -129,6 +133,7 @@ func (c *compiler) compile(n Node) frag {
 			next := c.compile(sub)
 			patch(f.out, next.start)
 			f.out = next.out
+			f.nullable = f.nullable && next.nullable
 		}
 		return f
 
@@ -152,55 +157,18 @@ func (c *compiler) compile(n Node) frag {
 			s := c.newState(opSplit)
 			s.Out = subs[i].start // earlier alternative is preferred
 			s.Out1 = f.start
-			// Build a new slice rather than append to subs[i].out, so two
-			// fragments can never share (and overwrite) one backing array.
-			out := make([]**State, 0, len(subs[i].out)+len(f.out))
-			out = append(out, subs[i].out...)
-			out = append(out, f.out...)
-			f = frag{start: s, out: out}
+			f = frag{start: s, out: join(subs[i].out, f.out), nullable: subs[i].nullable || f.nullable}
 		}
 		return f
 
 	case Star:
-		// e*: a split that either enters e or leaves. e loops back to the
-		// split, so it can run any number of times.
-		//
-		//	      +-----------+
-		//	      v           |
-		//	--> split --> e --+
-		//	      \
-		//	       +--> (dangling)
-		e := c.compile(n.Sub)
-		s := c.newState(opSplit)
-		s.Out = e.start // prefer another round of e (greedy)
-		patch(e.out, s)
-		return frag{start: s, out: []**State{&s.Out1}}
+		return c.star(c.compile(n.Sub))
 
 	case Plus:
-		// e+: like e*, but enters e first, so e runs at least once.
-		//
-		//	--> e --> split --> (dangling)
-		//	    ^       |
-		//	    +-------+
-		e := c.compile(n.Sub)
-		s := c.newState(opSplit)
-		s.Out = e.start
-		patch(e.out, s)
-		return frag{start: e.start, out: []**State{&s.Out1}}
+		return c.plus(c.compile(n.Sub))
 
 	case Quest:
-		// e?: a split that either goes through e or skips it.
-		//
-		//	--> split --> e --> (dangling)
-		//	      \
-		//	       +--> (dangling)
-		e := c.compile(n.Sub)
-		s := c.newState(opSplit)
-		s.Out = e.start
-		out := make([]**State, 0, len(e.out)+1)
-		out = append(out, e.out...)
-		out = append(out, &s.Out1)
-		return frag{start: s, out: out}
+		return c.quest(c.compile(n.Sub))
 
 	case Repeat:
 		// No new NFA shapes: expand x{2,4} into xx(x(x)?)? and compile that.
@@ -210,6 +178,66 @@ func (c *compiler) compile(n Node) frag {
 	default:
 		panic(fmt.Sprintf("regex: compile: unknown node type %T", n))
 	}
+}
+
+// star builds e*: a split that either enters e or leaves. e loops back to the
+// split, so it can run any number of times.
+//
+//	      +-----------+
+//	      v           |
+//	--> split --> e --+
+//	      \
+//	       +--> (dangling)
+//
+// If e can match the empty string, this shape breaks the priority order. Take
+// (|a)* on "a": the split prefers entering e, e prefers its empty branch, and
+// that leads straight back to the split, which add has already visited in this
+// step, so the most preferred path is dropped instead of leaving the loop
+// with an empty match. The 'a' thread is then first in line, and wins, giving
+// "a" where Perl and Go give "".
+//
+// The fix (the same as Go's, golang.org/issue/46123) is to build (e+)?
+// instead, which matches the same strings: its outer split can leave without
+// re-entering a state that was already visited.
+func (c *compiler) star(e frag) frag {
+	if e.nullable {
+		return c.quest(c.plus(e))
+	}
+	s := c.newState(opSplit)
+	s.Out = e.start // prefer another round of e (greedy)
+	patch(e.out, s)
+	return frag{start: s, out: []**State{&s.Out1}, nullable: true}
+}
+
+// plus builds e+: like e*, but enters e first, so e runs at least once.
+//
+//	--> e --> split --> (dangling)
+//	    ^       |
+//	    +-------+
+func (c *compiler) plus(e frag) frag {
+	s := c.newState(opSplit)
+	s.Out = e.start
+	patch(e.out, s)
+	return frag{start: e.start, out: []**State{&s.Out1}, nullable: e.nullable}
+}
+
+// quest builds e?: a split that either goes through e or skips it.
+//
+//	--> split --> e --> (dangling)
+//	      \
+//	       +--> (dangling)
+func (c *compiler) quest(e frag) frag {
+	s := c.newState(opSplit)
+	s.Out = e.start
+	return frag{start: s, out: join(e.out, []**State{&s.Out1}), nullable: true}
+}
+
+// join returns a new slice holding a then b. It never appends to a in place,
+// so two fragments can never share (and overwrite) one backing array.
+func join(a, b []**State) []**State {
+	out := make([]**State, 0, len(a)+len(b))
+	out = append(out, a...)
+	return append(out, b...)
 }
 
 // dump returns a readable listing of the NFA, one state per line, such as
