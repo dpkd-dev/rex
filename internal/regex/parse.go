@@ -25,8 +25,28 @@ const metaChars = `\+*?[]{}^$`
 //
 // For now repeat has no {n,m}, and atoms are literals, '.' or groups.
 type parser struct {
-	src string
-	pos int // byte offset of the next unread rune
+	src   string
+	pos   int // byte offset of the next unread rune
+	depth int // how many groups we are inside
+}
+
+// maxDepth limits how deeply groups can nest. Each level of nesting is a level
+// of recursion in the parser and the compiler, so without a limit a pattern of
+// a million '(' could exhaust memory. Go's regexp uses the same limit.
+const maxDepth = 1000
+
+// ParseError describes a pattern that could not be parsed.
+//
+// It is a struct, not just a string, so a caller can use errors.As to get the
+// offset, for example to point at the problem in the pattern.
+type ParseError struct {
+	Pattern string // the whole pattern
+	Offset  int    // byte offset in Pattern where the problem is
+	Msg     string // what is wrong, without the offset
+}
+
+func (e *ParseError) Error() string {
+	return fmt.Sprintf("rex: parse error at offset %d: %s", e.Offset, e.Msg)
 }
 
 // parse turns a pattern into an AST.
@@ -123,7 +143,8 @@ func (p *parser) parseRepeat() (Node, error) {
 	return n, nil
 }
 
-// parseAtom parses a single literal rune, '.', or a parenthesized group.
+// parseAtom parses a single literal rune, '.', an escape, or a parenthesized
+// group.
 func (p *parser) parseAtom() (Node, error) {
 	r, size := utf8.DecodeRuneInString(p.src[p.pos:])
 	if r == utf8.RuneError && size == 1 {
@@ -138,6 +159,10 @@ func (p *parser) parseAtom() (Node, error) {
 		// A group starts the grammar over from the top (parseAlt), which is
 		// what lets '|' appear inside parentheses.
 		open := p.pos
+		p.depth++
+		if p.depth > maxDepth {
+			return nil, p.errorf("groups nested more than %d deep", maxDepth)
+		}
 		p.pos += size
 		n, err := p.parseAlt()
 		if err != nil {
@@ -147,8 +172,16 @@ func (p *parser) parseAtom() (Node, error) {
 			return nil, p.errorAt(open, "missing closing )")
 		}
 		p.pos++
+		p.depth--
 		// Groups don't capture yet, so a group is just the node inside it.
 		return n, nil
+
+	case r == '\\':
+		r, err := p.parseEscape()
+		if err != nil {
+			return nil, err
+		}
+		return Literal{R: r}, nil
 
 	case r == '*' || r == '+' || r == '?':
 		// parseRepeat consumes quantifiers after an atom, so one here has
@@ -162,6 +195,47 @@ func (p *parser) parseAtom() (Node, error) {
 	return Literal{R: r}, nil
 }
 
+// parseEscape parses a backslash escape, such as \. or \n, starting at the
+// backslash, and returns the rune it stands for.
+func (p *parser) parseEscape() (rune, error) {
+	start := p.pos
+	p.pos++ // the backslash
+	if p.pos >= len(p.src) {
+		return 0, p.errorAt(start, "trailing backslash at end of pattern")
+	}
+	r, size := utf8.DecodeRuneInString(p.src[p.pos:])
+	p.pos += size
+
+	// Any ASCII punctuation can be escaped to mean itself, not just the
+	// metacharacters. So \- and \/ are fine even though - and / aren't
+	// special: a user who isn't sure whether a character is special can
+	// always escape it safely. Letters and digits are different: \d, \b
+	// and \1 have (or could later get) special meanings, so an unknown one
+	// is an error rather than a literal.
+	if r < utf8.RuneSelf && !isAlnum(r) {
+		return r, nil
+	}
+	switch r {
+	case 'a':
+		return '\a', nil
+	case 'f':
+		return '\f', nil
+	case 'n':
+		return '\n', nil
+	case 'r':
+		return '\r', nil
+	case 't':
+		return '\t', nil
+	case 'v':
+		return '\v', nil
+	}
+	return 0, p.errorAt(start, "invalid escape sequence %s", p.src[start:p.pos])
+}
+
+func isAlnum(r rune) bool {
+	return '0' <= r && r <= '9' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z'
+}
+
 // peek reports whether the next byte is b. Every metacharacter is ASCII, and
 // in UTF-8 an ASCII byte never appears inside a multi-byte rune, so checking
 // one byte is enough.
@@ -169,13 +243,12 @@ func (p *parser) peek(b byte) bool {
 	return p.pos < len(p.src) && p.src[p.pos] == b
 }
 
-// errorf reports an error at the current position. Milestone M4 replaces this
-// with a dedicated ParseError type that callers can inspect with errors.As.
+// errorf returns a *ParseError at the current position.
 func (p *parser) errorf(format string, args ...any) error {
 	return p.errorAt(p.pos, format, args...)
 }
 
-// errorAt reports an error at byte offset pos.
+// errorAt returns a *ParseError at byte offset pos.
 func (p *parser) errorAt(pos int, format string, args ...any) error {
-	return fmt.Errorf("rex: parse error at offset %d: %s", pos, fmt.Sprintf(format, args...))
+	return &ParseError{Pattern: p.src, Offset: pos, Msg: fmt.Sprintf(format, args...)}
 }

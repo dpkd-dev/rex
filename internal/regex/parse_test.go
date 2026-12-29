@@ -1,6 +1,7 @@
 package regex
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -53,6 +54,19 @@ func TestParse(t *testing.T) {
 		{"quantified group of a quantifier", "(a*)*", "star{star{'a'}}"},
 		{"quantifier on empty group", "()*", "star{empty}"},
 		{"several quantified atoms", "a*b+c?", "cat{star{'a'},plus{'b'},quest{'c'}}"},
+
+		// Escapes
+		{"escaped dot", `\.`, "'.'"},
+		{"escaped star then plus", `\*+`, "plus{'*'}"},
+		{"escaped backslash", `\\`, `'\\'`},
+		{"escaped parens", `\(a\)`, "cat{'(','a',')'}"},
+		{"escaped bar", `a\|b`, "cat{'a','|','b'}"},
+		{"escaped non-special punctuation", `\-\/\,`, "cat{'-','/',','}"},
+		{"escaped space", `\ `, "' '"},
+		{"newline escape", `\n`, `'\n'`},
+		{"tab escape", `\t`, `'\t'`},
+		{"other control escapes", `\a\f\r\v`, `cat{'\a','\f','\r','\v'}`},
+		{"deep nesting within the limit", strings.Repeat("(", 1000) + "a" + strings.Repeat(")", 1000), "'a'"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -69,56 +83,82 @@ func TestParse(t *testing.T) {
 
 func TestParseErrors(t *testing.T) {
 	tests := []struct {
-		name    string
-		pattern string
-		wantMsg string // the error message must contain this
+		name       string
+		pattern    string
+		wantOffset int
+		wantMsg    string
 	}{
-		{"invalid UTF-8", "a\xffb", "offset 1: invalid UTF-8"},
+		{"invalid UTF-8", "a\xffb", 1, "invalid UTF-8"},
 
 		// Unbalanced parentheses. A missing ')' is reported where its '('
 		// is, because that is where the user needs to look.
-		{"open paren alone", "(", "offset 0: missing closing )"},
-		{"unclosed group", "(a", "offset 0: missing closing )"},
-		{"unclosed inner group", "a((b)", "offset 1: missing closing )"},
-		{"unclosed group after bar", "a|(b", "offset 2: missing closing )"},
-		{"close paren alone", ")", "offset 0: unexpected )"},
-		{"unopened group", "a)", "offset 1: unexpected )"},
-		{"extra close paren", "(a))", "offset 3: unexpected )"},
-		{"close paren after bar", "a|)", "offset 2: unexpected )"},
+		{"open paren alone", "(", 0, "missing closing )"},
+		{"unclosed group", "(a", 0, "missing closing )"},
+		{"unclosed inner group", "a((b)", 1, "missing closing )"},
+		{"unclosed group after bar", "a|(b", 2, "missing closing )"},
+		{"close paren alone", ")", 0, "unexpected )"},
+		{"unopened group", "a)", 1, "unexpected )"},
+		{"extra close paren", "(a))", 3, "unexpected )"},
+		{"close paren after bar", "a|)", 2, "unexpected )"},
+		{"nesting too deep", strings.Repeat("(", 1001) + "a" + strings.Repeat(")", 1001), 1000, "groups nested more than 1000 deep"},
 
 		// Quantifiers with nothing to repeat
-		{"star alone", "*", "offset 0: missing argument to repetition operator *"},
-		{"plus at start", "+a", "offset 0: missing argument to repetition operator +"},
-		{"quest after open paren", "(?a)", "offset 1: missing argument to repetition operator ?"},
-		{"star after bar", "a|*b", "offset 2: missing argument to repetition operator *"},
+		{"star alone", "*", 0, "missing argument to repetition operator *"},
+		{"plus at start", "+a", 0, "missing argument to repetition operator +"},
+		{"quest after open paren", "(?a)", 1, "missing argument to repetition operator ?"},
+		{"star after bar", "a|*b", 2, "missing argument to repetition operator *"},
 
 		// Quantifier on a quantifier
-		{"star star", "a**", "offset 2: invalid nested repetition operator **"},
-		{"plus star", "a+*", "offset 2: invalid nested repetition operator +*"},
-		{"quest plus", "a?+", "offset 2: invalid nested repetition operator ?+"},
-		{"non-greedy star", "a*?", "offset 2: non-greedy quantifier *? is not supported"},
-		{"non-greedy quest", "a??", "offset 2: non-greedy quantifier ?? is not supported"},
+		{"star star", "a**", 2, "invalid nested repetition operator **"},
+		{"plus star", "a+*", 2, "invalid nested repetition operator +*"},
+		{"quest plus", "a?+", 2, "invalid nested repetition operator ?+"},
+		{"non-greedy star", "a*?", 2, "non-greedy quantifier *? is not supported"},
+		{"non-greedy quest", "a??", 2, "non-greedy quantifier ?? is not supported"},
+
+		// Escapes
+		{"trailing backslash", `\`, 0, "trailing backslash at end of pattern"},
+		{"trailing backslash after literal", `ab\`, 2, "trailing backslash at end of pattern"},
+		{"unknown letter escape", `a\q`, 1, `invalid escape sequence \q`},
+		{"backreference", `(a)\1`, 3, `invalid escape sequence \1`},
+		{"escaped non-ASCII rune", `\é`, 0, `invalid escape sequence \é`},
+		{"word boundary not supported", `\b`, 0, `invalid escape sequence \b`},
 
 		// Metacharacters are rejected until their milestone implements them.
-		{"brackets not supported yet", "[a]", "'[' is not supported yet"},
-		{"braces not supported yet", "a{2}", "'{' is not supported yet"},
-		{"caret not supported yet", "^a", "'^' is not supported yet"},
-		{"dollar not supported yet", "a$", "'$' is not supported yet"},
-		{"backslash not supported yet", `\.`, `'\\' is not supported yet`},
-		{"unsupported inside a group", "(a[)", "offset 2: '[' is not supported yet"},
+		{"brackets not supported yet", "[a]", 0, "'[' is not supported yet"},
+		{"braces not supported yet", "a{2}", 1, "'{' is not supported yet"},
+		{"caret not supported yet", "^a", 0, "'^' is not supported yet"},
+		{"dollar not supported yet", "a$", 1, "'$' is not supported yet"},
+		{"unsupported inside a group", "(a[)", 2, "'[' is not supported yet"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			n, err := parse(tc.pattern)
 			if err == nil {
-				t.Fatalf("parse(%q) = %s, want an error containing %q", tc.pattern, n, tc.wantMsg)
+				t.Fatalf("parse(%q) = %s, want an error", tc.pattern, n)
 			}
-			if !strings.Contains(err.Error(), tc.wantMsg) {
-				t.Errorf("parse(%q) error = %q, want it to contain %q", tc.pattern, err, tc.wantMsg)
+			var pe *ParseError
+			if !errors.As(err, &pe) {
+				t.Fatalf("parse(%q) error is %T, want *ParseError", tc.pattern, err)
 			}
-			if _, err := Compile(tc.pattern); err == nil {
-				t.Errorf("Compile(%q) succeeded, want an error", tc.pattern)
+			if pe.Offset != tc.wantOffset || pe.Msg != tc.wantMsg {
+				t.Errorf("parse(%q) error at offset %d: %q; want offset %d: %q",
+					tc.pattern, pe.Offset, pe.Msg, tc.wantOffset, tc.wantMsg)
+			}
+			if pe.Pattern != tc.pattern {
+				t.Errorf("ParseError.Pattern = %q, want %q", pe.Pattern, tc.pattern)
+			}
+			// Compile passes the same error through unchanged.
+			if _, err := Compile(tc.pattern); !errors.As(err, &pe) {
+				t.Errorf("Compile(%q) error = %v, want a *ParseError", tc.pattern, err)
 			}
 		})
+	}
+}
+
+func TestParseErrorMessage(t *testing.T) {
+	_, err := Compile("ab(")
+	want := "rex: parse error at offset 2: missing closing )"
+	if err == nil || err.Error() != want {
+		t.Errorf("Compile(\"ab(\") error = %v, want %q", err, want)
 	}
 }

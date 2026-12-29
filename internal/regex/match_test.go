@@ -133,6 +133,20 @@ func TestMatchString(t *testing.T) {
 		{"star of quest", "(a?)*b", "aab", true},
 		{"star of empty alternative", "(|a)*b", "aab", true},
 		{"nested stars", "((a|b)*c)*d", "abcacd", true},
+
+		// Escapes
+		{"escaped dot matches a dot", `a\.b`, "a.b", true},
+		{"escaped dot is not any rune", `a\.b`, "axb", false},
+		{"escaped star", `a\*`, "a*", true},
+		{"escaped star is not a quantifier", `a\*`, "b", false},
+		{"escaped parens", `\(x\)`, "f(x)", true},
+		{"escaped bar is not alternation", `a\|b`, "a", false},
+		{"escaped bar", `a\|b`, "a|b", true},
+		{"escaped backslash", `\\`, `C:\dir`, true},
+		{"quantified escape", `\.+`, "...", true},
+		{"newline escape", `x\ny`, "x\ny", true},
+		{"tab escape", `a\tb`, "a\tb", true},
+		{"tab escape is not a space", `a\tb`, "a b", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
