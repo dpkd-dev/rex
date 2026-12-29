@@ -1,0 +1,60 @@
+// Package regex is a from-scratch regular expression engine.
+//
+// It works in three stages:
+//
+//	pattern --parse--> AST --compile--> Thompson NFA --simulate--> match?
+//
+// Each stage has its own file: ast.go and parse.go, nfa.go, match.go.
+package regex
+
+import (
+	"strconv"
+	"strings"
+)
+
+// Node is a node in the abstract syntax tree (AST) of a parsed pattern.
+//
+// The AST describes what the pattern *means* ("a, then b"), independent of how
+// we will match it. Keeping it separate from the NFA lets us test the parser on
+// its own, and later rewrite parts of the tree (e.g. expanding a{3} to aaa)
+// before compiling.
+type Node interface {
+	// String returns a compact, unambiguous form of the tree, used by tests.
+	String() string
+}
+
+// Empty matches the empty string. It is the AST for the pattern "".
+type Empty struct{}
+
+// Literal matches exactly one rune.
+type Literal struct {
+	R rune
+}
+
+// Any matches any single rune except a newline ('\n'), like '.' in most
+// regex flavors (including Go's, unless the s flag is set).
+type Any struct{}
+
+// Concat matches each of Subs in order. It always has at least two elements;
+// the parser returns the single element itself instead of a one-element Concat.
+type Concat struct {
+	Subs []Node
+}
+
+func (Empty) String() string { return "empty" }
+
+func (Any) String() string { return "any" }
+
+// Runes are quoted so that a literal ',' or '{' can't be confused with the
+// punctuation of the String format.
+func (n Literal) String() string { return strconv.QuoteRune(n.R) }
+
+func (n Concat) String() string { return "cat{" + joinNodes(n.Subs) + "}" }
+
+func joinNodes(nodes []Node) string {
+	parts := make([]string, len(nodes))
+	for i, n := range nodes {
+		parts[i] = n.String()
+	}
+	return strings.Join(parts, ",")
+}
