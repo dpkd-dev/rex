@@ -72,6 +72,34 @@ func FuzzCompare(f *testing.F) {
 	})
 }
 
+// FuzzCompareFold is FuzzCompare with case folding on: rex's IgnoreCase
+// against regexp's (?i) flag.
+func FuzzCompareFold(f *testing.F) {
+	for _, tc := range foldTests {
+		f.Add(tc.pattern, tc.input)
+	}
+	for _, tc := range matchTests {
+		f.Add(tc.pattern, tc.input)
+	}
+
+	f.Fuzz(func(t *testing.T, pattern, input string) {
+		if len(pattern) > 64 || len(input) > 256 {
+			return
+		}
+		std, stdErr := regexp.Compile("(?i)" + pattern)
+		re, err := CompileOptions(pattern, Options{IgnoreCase: true})
+		if err == nil && stdErr != nil {
+			t.Fatalf("rex accepts %q, but regexp rejects it: %v", pattern, stdErr)
+		}
+		if err != nil || stdErr != nil {
+			return
+		}
+		if got, want := re.FindAllStringIndex(input, -1), std.FindAllStringIndex(input, -1); !reflect.DeepEqual(got, want) {
+			t.Fatalf("FindAllStringIndex(%q, %q) with IgnoreCase = %v, but regexp (?i) says %v", pattern, input, got, want)
+		}
+	})
+}
+
 // byteAt returns s[i], or 0 (which is a rune start) at the end of s.
 func byteAt(s string, i int) byte {
 	if i == len(s) {

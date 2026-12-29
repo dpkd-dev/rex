@@ -22,6 +22,8 @@ type parser struct {
 	src   string
 	pos   int // byte offset of the next unread rune
 	depth int // how many groups we are inside
+
+	foldCase bool // ignore case: see fold.go
 }
 
 // maxDepth limits how deeply groups can nest. Each level of nesting is a level
@@ -45,7 +47,12 @@ func (e *ParseError) Error() string {
 
 // parse turns a pattern into an AST.
 func parse(pattern string) (Node, error) {
-	p := &parser{src: pattern}
+	return parseOptions(pattern, Options{})
+}
+
+// parseOptions turns a pattern into an AST, applying opts.
+func parseOptions(pattern string, opts Options) (Node, error) {
+	p := &parser{src: pattern, foldCase: opts.IgnoreCase}
 	n, err := p.parseAlt()
 	if err != nil {
 		return nil, err
@@ -318,7 +325,7 @@ func (p *parser) parseAtom() (Node, error) {
 		if class != nil {
 			return Class{Ranges: class}, nil
 		}
-		return Literal{R: r}, nil
+		return p.literal(r), nil
 
 	case r == '[':
 		return p.parseClass()
@@ -344,7 +351,16 @@ func (p *parser) parseAtom() (Node, error) {
 		}
 	}
 	p.pos += size
-	return Literal{R: r}, nil
+	return p.literal(r), nil
+}
+
+// literal returns the node for a literal rune: a Literal, or with case
+// folding on, possibly a class of its case variants.
+func (p *parser) literal(r rune) Node {
+	if p.foldCase {
+		return foldLiteral(r)
+	}
+	return Literal{R: r}
 }
 
 // parseClass parses a bracketed character class such as [a-z_] or [^0-9],
@@ -414,6 +430,12 @@ func (p *parser) parseClass() (Node, error) {
 	}
 
 	c := newClass(ranges)
+	// Fold before negating: with case ignored, [^a] means "neither a nor A".
+	// Negating first would give "not a", which contains A, and folding that
+	// would add a back.
+	if p.foldCase {
+		c = foldClass(c)
+	}
 	if negated {
 		c = c.negate()
 	}
@@ -469,19 +491,32 @@ func (p *parser) parseEscape() (rune, charClass, error) {
 	case 'v':
 		return '\v', nil, nil
 	case 'd':
-		return 0, digitClass, nil
+		return 0, p.shorthand(digitClass, false), nil
 	case 'D':
-		return 0, digitClass.negate(), nil
+		return 0, p.shorthand(digitClass, true), nil
 	case 'w':
-		return 0, wordClass, nil
+		return 0, p.shorthand(wordClass, false), nil
 	case 'W':
-		return 0, wordClass.negate(), nil
+		return 0, p.shorthand(wordClass, true), nil
 	case 's':
-		return 0, spaceClass, nil
+		return 0, p.shorthand(spaceClass, false), nil
 	case 'S':
-		return 0, spaceClass.negate(), nil
+		return 0, p.shorthand(spaceClass, true), nil
 	}
 	return 0, nil, p.errorAt(start, "invalid escape sequence %s", p.src[start:p.pos])
+}
+
+// shorthand returns a shorthand class such as \w, folded if case is ignored,
+// and then negated for the uppercase forms such as \W. Folding matters for
+// \w: it adds the Kelvin sign K and the long s ſ, which fold to k and s.
+func (p *parser) shorthand(c charClass, negated bool) charClass {
+	if p.foldCase {
+		c = foldClass(c)
+	}
+	if negated {
+		c = c.negate()
+	}
+	return c
 }
 
 func isAlnum(r rune) bool {

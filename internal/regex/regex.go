@@ -9,9 +9,22 @@ type Regexp struct {
 	prog    *prog
 }
 
+// Options change how a pattern is compiled. The zero value is the default.
+type Options struct {
+	// IgnoreCase makes letters match regardless of case, using Unicode
+	// case folding: k matches k, K and the Kelvin sign K. It is the same as
+	// starting a pattern with (?i) in Go's regexp.
+	IgnoreCase bool
+}
+
 // Compile parses a pattern and compiles it to an NFA.
 func Compile(pattern string) (*Regexp, error) {
-	ast, err := parse(pattern)
+	return CompileOptions(pattern, Options{})
+}
+
+// CompileOptions is like Compile, with options.
+func CompileOptions(pattern string, opts Options) (*Regexp, error) {
+	ast, err := parseOptions(pattern, opts)
 	if err != nil {
 		return nil, err
 	}
