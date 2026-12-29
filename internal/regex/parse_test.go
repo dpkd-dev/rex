@@ -106,6 +106,28 @@ func TestParse(t *testing.T) {
 		{"quantified anchor", "^*a", "cat{star{begin},'a'}"},
 		{"caret in class is not an anchor", "[$]", "class{'$'}"},
 		{"escaped anchors", `\^\$`, "cat{'^','$'}"},
+
+		// Counted repetition
+		{"exact count", "a{3}", "rep{3,3,'a'}"},
+		{"at least", "a{2,}", "rep{2,inf,'a'}"},
+		{"between", "a{2,5}", "rep{2,5,'a'}"},
+		{"zero count", "a{0}", "rep{0,0,'a'}"},
+		{"count on a group", "(ab){2}", "rep{2,2,cat{'a','b'}}"},
+		{"count binds tighter than concat", "ab{2}", "cat{'a',rep{2,2,'b'}}"},
+		{"count at the limit", "a{1000}", "rep{1000,1000,'a'}"},
+		{"nested counts at the limit", "(a{10}){100}", "rep{100,100,rep{10,10,'a'}}"},
+		{"count of a class", "[0-9]{3}", "rep{3,3,class{'0'-'9'}}"},
+
+		// A '{' that doesn't form a count is a literal, as in Go.
+		{"lone open brace", "a{", "cat{'a','{'}"},
+		{"brace with letters", "a{x}", "cat{'a','{','x','}'}"},
+		{"brace with no min", "a{,3}", "cat{'a','{',',','3','}'}"},
+		{"brace with leading zero", "a{01}", "cat{'a','{','0','1','}'}"},
+		{"unclosed count", "a{2", "cat{'a','{','2'}"},
+		{"bad upper bound", "a{2,x}", "cat{'a','{','2',',','x','}'}"},
+		{"brace at start", "{", "'{'"},
+		{"close brace alone", "}", "'}'"},
+		{"brace after count", "a{2}{", "cat{rep{2,2,'a'},'{'}"},
 		{"deep nesting within the limit", strings.Repeat("(", 1000) + "a" + strings.Repeat(")", 1000), "'a'"},
 	}
 	for _, tc := range tests {
@@ -177,9 +199,19 @@ func TestParseErrors(t *testing.T) {
 		{"trailing backslash in class", `[a\`, 2, "trailing backslash at end of pattern"},
 		{"invalid UTF-8 in class", "[a\xff]", 2, "invalid UTF-8"},
 
-		// Metacharacters are rejected until their milestone implements them.
-		{"braces not supported yet", "a{2}", 1, "'{' is not supported yet"},
-		{"unsupported inside a group", "(a{)", 2, "'{' is not supported yet"},
+		// Counted repetition
+		{"count with nothing to repeat", "{2}", 0, "missing argument to repetition operator {2}"},
+		{"count after bar", "a|{2,3}", 2, "missing argument to repetition operator {2,3}"},
+		{"count above 1000", "a{1001}", 1, "invalid repeat count {1001}"},
+		{"upper bound above 1000", "a{2,1001}", 1, "invalid repeat count {2,1001}"},
+		{"min above max", "a{3,2}", 1, "invalid repeat count {3,2}"},
+		{"huge count", "a{99999999999}", 1, "invalid repeat count {99999999999}"},
+		{"nested counts multiply above 1000", "(a{1000}){2}", 9, "invalid repeat count {2}"},
+		{"nested counts through a star", "(a{100}b*){11}", 10, "invalid repeat count {11}"},
+		{"count then star", "a{2}*", 4, "invalid nested repetition operator {2}*"},
+		{"star then count", "a*{2}", 2, "invalid nested repetition operator *{2}"},
+		{"count then count", "a{2}{3}", 4, "invalid nested repetition operator {2}{3}"},
+		{"non-greedy count", "a{2}?", 4, "non-greedy quantifier {2}? is not supported"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

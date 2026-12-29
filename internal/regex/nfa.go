@@ -202,6 +202,11 @@ func (c *compiler) compile(n Node) frag {
 		out = append(out, &s.Out1)
 		return frag{start: s, out: out}
 
+	case Repeat:
+		// No new NFA shapes: expand x{2,4} into xx(x(x)?)? and compile that.
+		// Each copy is compiled separately, so it gets its own states.
+		return c.compile(n.expand())
+
 	default:
 		panic(fmt.Sprintf("regex: compile: unknown node type %T", n))
 	}

@@ -134,6 +134,17 @@ func TestCompile(t *testing.T) {
 				"3 match\n",
 		},
 		{
+			// a{2,3} is expanded to aa(a)?, so the NFA has three copies of a.
+			name:    "counted repetition is expanded",
+			pattern: "a{2,3}",
+			want: "start 0\n" +
+				"0 rune 'a' -> 1\n" +
+				"1 rune 'a' -> 3\n" +
+				"2 rune 'a' -> 4\n" +
+				"3 split -> 2, 4\n" +
+				"4 match\n",
+		},
+		{
 			name:    "star in the middle of a concat",
 			pattern: "ab*c",
 			want: "start 0\n" +

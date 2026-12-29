@@ -8,6 +8,7 @@
 package regex
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -77,6 +78,50 @@ type Quest struct {
 	Sub Node
 }
 
+// Repeat matches Sub at least Min and at most Max times (Sub{Min,Max}).
+// Max is -1 for no upper bound (Sub{Min,}).
+type Repeat struct {
+	Sub      Node
+	Min, Max int
+}
+
+// expand rewrites a counted repetition using only concatenation, ? and *,
+// which the compiler already knows how to build:
+//
+//	x{3}   = xxx
+//	x{2,}  = xxx*
+//	x{2,5} = xx(x(x(x)?)?)?
+//
+// The optional copies are nested, not written x?x?x?. Both match the same
+// strings, but in x?x?x? the copies are independent, so "one x" can be
+// matched by any of them, and once match positions matter (M8) that creates
+// needless ambiguity. Nesting says "the 4th copy only if the 3rd matched".
+//
+// Rewriting a construct into simpler ones like this is called desugaring.
+func (n Repeat) expand() Node {
+	var subs []Node
+	for range n.Min {
+		subs = append(subs, n.Sub)
+	}
+	if n.Max == -1 {
+		subs = append(subs, Star{Sub: n.Sub})
+	} else if n.Max > n.Min {
+		var opt Node = Quest{Sub: n.Sub}
+		for range n.Max - n.Min - 1 {
+			opt = Quest{Sub: Concat{Subs: []Node{n.Sub, opt}}}
+		}
+		subs = append(subs, opt)
+	}
+	switch len(subs) {
+	case 0:
+		return Empty{} // x{0} matches only the empty string
+	case 1:
+		return subs[0]
+	default:
+		return Concat{Subs: subs}
+	}
+}
+
 func (Empty) String() string { return "empty" }
 
 func (Any) String() string { return "any" }
@@ -97,6 +142,14 @@ func (n Alternate) String() string { return "alt{" + joinNodes(n.Subs) + "}" }
 func (n Star) String() string  { return "star{" + n.Sub.String() + "}" }
 func (n Plus) String() string  { return "plus{" + n.Sub.String() + "}" }
 func (n Quest) String() string { return "quest{" + n.Sub.String() + "}" }
+
+func (n Repeat) String() string {
+	max := "inf"
+	if n.Max >= 0 {
+		max = strconv.Itoa(n.Max)
+	}
+	return fmt.Sprintf("rep{%d,%s,%s}", n.Min, max, n.Sub)
+}
 
 func joinNodes(nodes []Node) string {
 	parts := make([]string, len(nodes))

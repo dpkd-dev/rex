@@ -6,11 +6,6 @@ import (
 	"unicode/utf8"
 )
 
-// metaChars are characters with special meaning in regex syntax. Until each one
-// is implemented, the parser rejects it rather than silently treating it as a
-// literal, which would give wrong answers instead of a clear error.
-const metaChars = `{}`
-
 // parser is a recursive-descent parser: one method per grammar rule, each
 // calling the rule below it. The full grammar (lowest precedence first) will be:
 //
@@ -19,11 +14,10 @@ const metaChars = `{}`
 //	repeat := atom ('*' | '+' | '?' | '{n,m}')?
 //	atom   := literal | '.' | '(' alt ')' | '[' class ']' | escape | '^' | '$'
 //
-// Precedence comes from the call order: parseAlt calls parseConcat, which calls
-// parseRepeat, which calls parseAtom. So in "ab|cd", parseConcat has already grouped "ab" and "cd" before
-// parseAlt sees the '|', giving (ab)|(cd) rather than a(b|c)d.
-//
-// For now repeat has no {n,m}.
+// Precedence comes from the call order: parseAlt calls parseConcat, which
+// calls parseRepeat, which calls parseAtom. So in "ab|cd", parseConcat has
+// already grouped "ab" and "cd" before parseAlt sees the '|', giving (ab)|(cd)
+// rather than a(b|c)d.
 type parser struct {
 	src   string
 	pos   int // byte offset of the next unread rune
@@ -105,7 +99,8 @@ func (p *parser) parseConcat() (Node, error) {
 	}
 }
 
-// parseRepeat parses an atom followed by an optional quantifier: *, + or ?.
+// parseRepeat parses an atom followed by an optional quantifier: *, +, ? or
+// a count such as {2,5}.
 //
 // Quantifiers are postfix and bind tighter than concatenation, so "ab*" is
 // a(b*), not (ab)*. That falls out of calling parseRepeat from parseConcat.
@@ -114,33 +109,172 @@ func (p *parser) parseRepeat() (Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.pos >= len(p.src) {
+	opStart := p.pos
+	min, max, ok := p.parseQuantifier()
+	if !ok {
 		return n, nil
 	}
-	op := p.src[p.pos]
-	switch op {
-	case '*':
+	switch {
+	case min == 0 && max == -1 && p.src[opStart] == '*':
 		n = Star{Sub: n}
-	case '+':
+	case min == 1 && max == -1 && p.src[opStart] == '+':
 		n = Plus{Sub: n}
-	case '?':
+	case min == 0 && max == 1 && p.src[opStart] == '?':
 		n = Quest{Sub: n}
 	default:
-		return n, nil
+		if min > maxRepeat || max > maxRepeat || max >= 0 && min > max {
+			return nil, p.errorAt(opStart, "invalid repeat count %s", p.src[opStart:p.pos])
+		}
+		r := Repeat{Sub: n, Min: min, Max: max}
+		if !repeatIsValid(r, maxRepeat) {
+			return nil, p.errorAt(opStart, "invalid repeat count %s", p.src[opStart:p.pos])
+		}
+		n = r
 	}
-	p.pos++
 
 	// A second quantifier is an error, as in Go's regexp. "a**" means
 	// nothing useful, and "a*?" is a non-greedy quantifier, which rex
 	// doesn't support. Rejecting these keeps rex from silently giving
 	// different answers than other engines.
+	opEnd := p.pos
 	if p.peek('?') {
-		return nil, p.errorf("non-greedy quantifier %s? is not supported", string(op))
+		return nil, p.errorf("non-greedy quantifier %s? is not supported", p.src[opStart:opEnd])
 	}
-	if p.peek('*') || p.peek('+') {
-		return nil, p.errorf("invalid nested repetition operator %s", p.src[p.pos-1:p.pos+1])
+	if _, _, ok := p.parseQuantifier(); ok {
+		return nil, p.errorAt(opEnd, "invalid nested repetition operator %s", p.src[opStart:p.pos])
 	}
 	return n, nil
+}
+
+// maxRepeat is the largest count allowed in {n,m}, as in Go's regexp. Counted
+// repetition is expanded into copies (see Repeat), so the limit bounds the size
+// of the NFA.
+const maxRepeat = 1000
+
+// repeatIsValid reports whether nested counted repetitions in n multiply to
+// at most limit. Without this check, (a{1000}){1000} would expand to a million
+// copies of a. This is the same rule as Go's regexp, so rex accepts exactly
+// the counts that Go does.
+func repeatIsValid(n Node, limit int) bool {
+	switch n := n.(type) {
+	case Repeat:
+		m := n.Max
+		if m == 0 {
+			return true
+		}
+		if m < 0 {
+			m = n.Min
+		}
+		if m > limit {
+			return false
+		}
+		if m > 0 {
+			limit /= m
+		}
+		return repeatIsValid(n.Sub, limit)
+	case Star:
+		return repeatIsValid(n.Sub, limit)
+	case Plus:
+		return repeatIsValid(n.Sub, limit)
+	case Quest:
+		return repeatIsValid(n.Sub, limit)
+	case Concat:
+		for _, sub := range n.Subs {
+			if !repeatIsValid(sub, limit) {
+				return false
+			}
+		}
+	case Alternate:
+		for _, sub := range n.Subs {
+			if !repeatIsValid(sub, limit) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// parseQuantifier parses a quantifier at the current position, if there is
+// one, and returns its bounds; max is -1 for "no upper bound". If there is no
+// quantifier, it returns ok == false and doesn't move.
+//
+// '{' starts a quantifier only if what follows has the form {n}, {n,} or
+// {n,m}. Otherwise it is a literal '{': "a{", "a{x}" and "a{,3}" are all plain
+// text. This matches Go's regexp (and Perl), and lets patterns use '{' freely
+// when they don't mean a count.
+func (p *parser) parseQuantifier() (min, max int, ok bool) {
+	if p.pos >= len(p.src) {
+		return 0, 0, false
+	}
+	switch p.src[p.pos] {
+	case '*':
+		p.pos++
+		return 0, -1, true
+	case '+':
+		p.pos++
+		return 1, -1, true
+	case '?':
+		p.pos++
+		return 0, 1, true
+	case '{':
+		min, max, end, ok := parseCount(p.src, p.pos)
+		if !ok {
+			return 0, 0, false
+		}
+		p.pos = end
+		return min, max, true
+	}
+	return 0, 0, false
+}
+
+// parseCount parses {n}, {n,} or {n,m} starting at the '{' at s[pos]. It
+// returns the bounds (max is -1 for {n,}) and the offset just past the '}'.
+// A number too large to store is returned as -1 (to be rejected by the caller
+// as an invalid count), rather than overflowing.
+func parseCount(s string, pos int) (min, max, end int, ok bool) {
+	i := pos + 1
+	min, i, ok = parseInt(s, i)
+	if !ok {
+		return 0, 0, 0, false
+	}
+	max = min
+	if i < len(s) && s[i] == ',' {
+		i++
+		if i < len(s) && s[i] == '}' {
+			max = -1
+		} else if max, i, ok = parseInt(s, i); !ok {
+			return 0, 0, 0, false
+		} else if max < 0 {
+			min = -1 // too large: mark the whole count invalid
+		}
+	}
+	if i >= len(s) || s[i] != '}' {
+		return 0, 0, 0, false
+	}
+	if min < 0 {
+		// Report too-large numbers as a count above the limit.
+		min = maxRepeat + 1
+	}
+	return min, max, i + 1, true
+}
+
+// parseInt parses a decimal number at s[i:]. Leading zeros are not allowed
+// (so "a{01}" is literal text, as in Go). Numbers of 1e8 or more return -1.
+func parseInt(s string, i int) (n, end int, ok bool) {
+	start := i
+	for i < len(s) && '0' <= s[i] && s[i] <= '9' {
+		i++
+	}
+	if i == start || s[start] == '0' && i-start > 1 {
+		return 0, start, false
+	}
+	for _, c := range s[start:i] {
+		if n >= 1e8 {
+			return -1, i, true
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, i, true
 }
 
 // parseAtom parses a single literal rune, '.', an escape, a character class,
@@ -202,8 +336,12 @@ func (p *parser) parseAtom() (Node, error) {
 		// nothing before it: "*a", "(*a)" or "a|*b".
 		return nil, p.errorf("missing argument to repetition operator %c", r)
 
-	case strings.ContainsRune(metaChars, r):
-		return nil, p.errorf("%q is not supported yet", r)
+	case r == '{':
+		// A '{' that forms a count has nothing to repeat here: "{2}a".
+		// Any other '{' is a literal.
+		if _, _, end, ok := parseCount(p.src, p.pos); ok {
+			return nil, p.errorf("missing argument to repetition operator %s", p.src[p.pos:end])
+		}
 	}
 	p.pos += size
 	return Literal{R: r}, nil
