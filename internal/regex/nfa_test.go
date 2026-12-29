@@ -89,6 +89,43 @@ func TestCompile(t *testing.T) {
 				"2 split -> 0, 1\n" +
 				"3 match\n",
 		},
+		{
+			// The split comes first; 'a' loops back to it.
+			name:    "star loops through a split",
+			pattern: "a*",
+			want: "start 1\n" +
+				"0 rune 'a' -> 1\n" +
+				"1 split -> 0, 2\n" +
+				"2 match\n",
+		},
+		{
+			// Same loop as a*, but the NFA starts at 'a', not the split.
+			name:    "plus starts with its operand",
+			pattern: "a+",
+			want: "start 0\n" +
+				"0 rune 'a' -> 1\n" +
+				"1 split -> 0, 2\n" +
+				"2 match\n",
+		},
+		{
+			// Both 'a' and the split's skip arrow lead to match.
+			name:    "quest skips its operand",
+			pattern: "a?",
+			want: "start 1\n" +
+				"0 rune 'a' -> 2\n" +
+				"1 split -> 0, 2\n" +
+				"2 match\n",
+		},
+		{
+			name:    "star in the middle of a concat",
+			pattern: "ab*c",
+			want: "start 0\n" +
+				"0 rune 'a' -> 2\n" +
+				"1 rune 'b' -> 2\n" +
+				"2 split -> 1, 3\n" +
+				"3 rune 'c' -> 4\n" +
+				"4 match\n",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

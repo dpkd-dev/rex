@@ -48,6 +48,21 @@ type Alternate struct {
 	Subs []Node
 }
 
+// Star matches Sub zero or more times (Sub*).
+type Star struct {
+	Sub Node
+}
+
+// Plus matches Sub one or more times (Sub+).
+type Plus struct {
+	Sub Node
+}
+
+// Quest matches Sub zero or one time (Sub?).
+type Quest struct {
+	Sub Node
+}
+
 func (Empty) String() string { return "empty" }
 
 func (Any) String() string { return "any" }
@@ -59,6 +74,10 @@ func (n Literal) String() string { return strconv.QuoteRune(n.R) }
 func (n Concat) String() string { return "cat{" + joinNodes(n.Subs) + "}" }
 
 func (n Alternate) String() string { return "alt{" + joinNodes(n.Subs) + "}" }
+
+func (n Star) String() string  { return "star{" + n.Sub.String() + "}" }
+func (n Plus) String() string  { return "plus{" + n.Sub.String() + "}" }
+func (n Quest) String() string { return "quest{" + n.Sub.String() + "}" }
 
 func joinNodes(nodes []Node) string {
 	parts := make([]string, len(nodes))

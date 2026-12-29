@@ -137,6 +137,47 @@ func (c *compiler) compile(n Node) frag {
 		}
 		return f
 
+	case Star:
+		// e*: a split that either enters e or leaves. e loops back to the
+		// split, so it can run any number of times.
+		//
+		//	      +-----------+
+		//	      v           |
+		//	--> split --> e --+
+		//	      \
+		//	       +--> (dangling)
+		e := c.compile(n.Sub)
+		s := c.newState(opSplit)
+		s.Out = e.start // prefer another round of e (greedy)
+		patch(e.out, s)
+		return frag{start: s, out: []**State{&s.Out1}}
+
+	case Plus:
+		// e+: like e*, but enters e first, so e runs at least once.
+		//
+		//	--> e --> split --> (dangling)
+		//	    ^       |
+		//	    +-------+
+		e := c.compile(n.Sub)
+		s := c.newState(opSplit)
+		s.Out = e.start
+		patch(e.out, s)
+		return frag{start: e.start, out: []**State{&s.Out1}}
+
+	case Quest:
+		// e?: a split that either goes through e or skips it.
+		//
+		//	--> split --> e --> (dangling)
+		//	      \
+		//	       +--> (dangling)
+		e := c.compile(n.Sub)
+		s := c.newState(opSplit)
+		s.Out = e.start
+		out := make([]**State, 0, len(e.out)+1)
+		out = append(out, e.out...)
+		out = append(out, &s.Out1)
+		return frag{start: s, out: out}
+
 	default:
 		panic(fmt.Sprintf("regex: compile: unknown node type %T", n))
 	}

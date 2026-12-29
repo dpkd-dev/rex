@@ -40,6 +40,19 @@ func TestParse(t *testing.T) {
 		{"bar alone", "|", "alt{empty,empty}"},
 		{"empty alternative in group", "(|a)b", "cat{alt{empty,'a'},'b'}"},
 		{"multi-byte alternatives", "é|日", "alt{'é','日'}"},
+
+		// Quantifiers
+		{"star", "a*", "star{'a'}"},
+		{"plus", "a+", "plus{'a'}"},
+		{"quest", "a?", "quest{'a'}"},
+		{"quantifier binds tighter than concat", "ab*", "cat{'a',star{'b'}}"},
+		{"quantifier on a group", "(ab)*", "star{cat{'a','b'}}"},
+		{"quantifier binds tighter than bar", "a|b*", "alt{'a',star{'b'}}"},
+		{"quantifier on dot", ".*", "star{any}"},
+		{"quantifier on multi-byte rune", "é+", "plus{'é'}"},
+		{"quantified group of a quantifier", "(a*)*", "star{star{'a'}}"},
+		{"quantifier on empty group", "()*", "star{empty}"},
+		{"several quantified atoms", "a*b+c?", "cat{star{'a'},plus{'b'},quest{'c'}}"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,16 +86,26 @@ func TestParseErrors(t *testing.T) {
 		{"extra close paren", "(a))", "offset 3: unexpected )"},
 		{"close paren after bar", "a|)", "offset 2: unexpected )"},
 
+		// Quantifiers with nothing to repeat
+		{"star alone", "*", "offset 0: missing argument to repetition operator *"},
+		{"plus at start", "+a", "offset 0: missing argument to repetition operator +"},
+		{"quest after open paren", "(?a)", "offset 1: missing argument to repetition operator ?"},
+		{"star after bar", "a|*b", "offset 2: missing argument to repetition operator *"},
+
+		// Quantifier on a quantifier
+		{"star star", "a**", "offset 2: invalid nested repetition operator **"},
+		{"plus star", "a+*", "offset 2: invalid nested repetition operator +*"},
+		{"quest plus", "a?+", "offset 2: invalid nested repetition operator ?+"},
+		{"non-greedy star", "a*?", "offset 2: non-greedy quantifier *? is not supported"},
+		{"non-greedy quest", "a??", "offset 2: non-greedy quantifier ?? is not supported"},
+
 		// Metacharacters are rejected until their milestone implements them.
-		{"star not supported yet", "a*", "'*' is not supported yet"},
-		{"plus not supported yet", "a+", "'+' is not supported yet"},
-		{"question not supported yet", "a?", "'?' is not supported yet"},
 		{"brackets not supported yet", "[a]", "'[' is not supported yet"},
 		{"braces not supported yet", "a{2}", "'{' is not supported yet"},
 		{"caret not supported yet", "^a", "'^' is not supported yet"},
 		{"dollar not supported yet", "a$", "'$' is not supported yet"},
 		{"backslash not supported yet", `\.`, `'\\' is not supported yet`},
-		{"unsupported inside a group", "(a*)", "offset 2: '*' is not supported yet"},
+		{"unsupported inside a group", "(a[)", "offset 2: '[' is not supported yet"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

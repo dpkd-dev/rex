@@ -16,14 +16,14 @@ const metaChars = `\+*?[]{}^$`
 //
 //	alt    := concat ('|' concat)*
 //	concat := repeat*
-//	repeat := atom ('*' | '+' | '?' | '{n,m}')*
+//	repeat := atom ('*' | '+' | '?' | '{n,m}')?
 //	atom   := literal | '.' | '(' alt ')' | '[' class ']' | escape | '^' | '$'
 //
 // Precedence comes from the call order: parseAlt calls parseConcat, which calls
-// parseAtom. So in "ab|cd", parseConcat has already grouped "ab" and "cd" before
+// parseRepeat, which calls parseAtom. So in "ab|cd", parseConcat has already grouped "ab" and "cd" before
 // parseAlt sees the '|', giving (ab)|(cd) rather than a(b|c)d.
 //
-// For now repeat doesn't exist, and atoms are literals, '.' or groups.
+// For now repeat has no {n,m}, and atoms are literals, '.' or groups.
 type parser struct {
 	src string
 	pos int // byte offset of the next unread rune
@@ -64,12 +64,12 @@ func (p *parser) parseAlt() (Node, error) {
 	return Alternate{Subs: subs}, nil
 }
 
-// parseConcat parses a sequence of atoms. It stops at the end of the pattern,
+// parseConcat parses a sequence of repeats. It stops at the end of the pattern,
 // or at '|' or ')', which belong to the levels above it.
 func (p *parser) parseConcat() (Node, error) {
 	var subs []Node
 	for p.pos < len(p.src) && !p.peek('|') && !p.peek(')') {
-		n, err := p.parseAtom()
+		n, err := p.parseRepeat()
 		if err != nil {
 			return nil, err
 		}
@@ -83,6 +83,44 @@ func (p *parser) parseConcat() (Node, error) {
 	default:
 		return Concat{Subs: subs}, nil
 	}
+}
+
+// parseRepeat parses an atom followed by an optional quantifier: *, + or ?.
+//
+// Quantifiers are postfix and bind tighter than concatenation, so "ab*" is
+// a(b*), not (ab)*. That falls out of calling parseRepeat from parseConcat.
+func (p *parser) parseRepeat() (Node, error) {
+	n, err := p.parseAtom()
+	if err != nil {
+		return nil, err
+	}
+	if p.pos >= len(p.src) {
+		return n, nil
+	}
+	op := p.src[p.pos]
+	switch op {
+	case '*':
+		n = Star{Sub: n}
+	case '+':
+		n = Plus{Sub: n}
+	case '?':
+		n = Quest{Sub: n}
+	default:
+		return n, nil
+	}
+	p.pos++
+
+	// A second quantifier is an error, as in Go's regexp. "a**" means
+	// nothing useful, and "a*?" is a non-greedy quantifier, which rex
+	// doesn't support. Rejecting these keeps rex from silently giving
+	// different answers than other engines.
+	if p.peek('?') {
+		return nil, p.errorf("non-greedy quantifier %s? is not supported", string(op))
+	}
+	if p.peek('*') || p.peek('+') {
+		return nil, p.errorf("invalid nested repetition operator %s", p.src[p.pos-1:p.pos+1])
+	}
+	return n, nil
 }
 
 // parseAtom parses a single literal rune, '.', or a parenthesized group.
@@ -111,6 +149,11 @@ func (p *parser) parseAtom() (Node, error) {
 		p.pos++
 		// Groups don't capture yet, so a group is just the node inside it.
 		return n, nil
+
+	case r == '*' || r == '+' || r == '?':
+		// parseRepeat consumes quantifiers after an atom, so one here has
+		// nothing before it: "*a", "(*a)" or "a|*b".
+		return nil, p.errorf("missing argument to repetition operator %c", r)
 
 	case strings.ContainsRune(metaChars, r):
 		return nil, p.errorf("%q is not supported yet", r)

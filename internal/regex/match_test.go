@@ -1,6 +1,10 @@
 package regex
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestMatchString(t *testing.T) {
 	tests := []struct {
@@ -89,6 +93,46 @@ func TestMatchString(t *testing.T) {
 		{"optional by empty alternative", "(|a)b", "b", true},
 		{"optional by empty alternative, taken", "x(|a)b", "xab", true},
 		{"optional by empty alternative, wrong rune", "x(|a)b", "xcb", false},
+
+		// Star
+		{"star, zero times", "ab*c", "ac", true},
+		{"star, once", "ab*c", "abc", true},
+		{"star, many times", "ab*c", "abbbbc", true},
+		{"star, wrong rune inside", "ab*c", "abxbc", false},
+		{"star alone matches empty input", "a*", "", true},
+		{"star alone matches anything", "a*", "xyz", true},
+		{"star on a group", "(ab)*c", "ababc", true},
+		{"star on a group, partial repeat", "x(ab)*c", "xabac", false},
+		{"dot star", "a.*b", "a123b", true},
+		{"dot star does not cross newline", "a.*b", "a1\n2b", false},
+		{"star on alternation", "(a|b)*c", "abbac", true},
+		{"star on alternation, bad rune", "x(a|b)*c", "xabdc", false},
+
+		// Plus
+		{"plus, zero times", "ab+c", "ac", false},
+		{"plus, once", "ab+c", "abc", true},
+		{"plus, many times", "ab+c", "abbbc", true},
+		{"plus on a group", "(ab)+", "xxab", true},
+		{"plus on a group, incomplete", "(ab)+", "aab", true},
+		{"plus on multi-byte rune", "x日+y", "x日日y", true},
+
+		// Quest
+		{"quest, absent", "colou?r", "color", true},
+		{"quest, present", "colou?r", "colour", true},
+		{"quest, present twice", "colou?r", "colouur", false},
+		{"quest on a group", "a(bc)?d", "ad", true},
+		{"quest on a group, half there", "a(bc)?d", "abd", false},
+
+		// Loops that can match the empty string. The seen check in add stops
+		// these from looping forever.
+		{"star of star", "(a*)*", "b", true},
+		{"star of star then literal", "(a*)*b", "aaab", true},
+		{"star of star, no b", "(a*)*b", "aaa", false},
+		{"plus of star", "(a*)+b", "b", true},
+		{"star of empty group", "()*x", "x", true},
+		{"star of quest", "(a?)*b", "aab", true},
+		{"star of empty alternative", "(|a)*b", "aab", true},
+		{"nested stars", "((a|b)*c)*d", "abcacd", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,5 +161,46 @@ func TestConcurrentUse(t *testing.T) {
 	}
 	for range 8 {
 		<-done
+	}
+}
+
+// TestNoExponentialBlowup checks that matching time grows linearly with the
+// input, on patterns that make backtracking engines take exponential time.
+//
+// A backtracking engine tries a?ⁿaⁿ against aⁿ by first giving every a? an
+// 'a', failing, and then trying each of the 2ⁿ ways to choose which a? are
+// empty. Simulating the NFA keeps one set of states instead, so the work is
+// at most len(input) × number of states. (See Russ Cox, "Regular Expression
+// Matching Can Be Simple And Fast", 2007.)
+func TestNoExponentialBlowup(t *testing.T) {
+	const n = 30 // 2³⁰ ≈ 10⁹ paths for a backtracking engine
+	tests := []struct {
+		name    string
+		pattern string
+		input   string
+		want    bool
+	}{
+		{"a?ⁿaⁿ against aⁿ", strings.Repeat("a?", n) + strings.Repeat("a", n), strings.Repeat("a", n), true},
+		{"(a*)*b against aⁿ", "(a*)*b", strings.Repeat("a", n), false},
+		{"(a|a)*b against aⁿ", "(a|a)*b", strings.Repeat("a", n), false},
+		{"(a+)+b against a long input", "(a+)+b", strings.Repeat("a", 100_000), false},
+		{"(.*)*x against a long input", "(.*)*x", strings.Repeat("y", 100_000), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			got := MustCompile(tc.pattern).MatchString(tc.input)
+			elapsed := time.Since(start)
+			if got != tc.want {
+				t.Errorf("MatchString = %v, want %v", got, tc.want)
+			}
+			// Each of these takes about a millisecond. The limit is far
+			// above that, so a slow machine won't make the test flaky,
+			// but far below the hours an exponential search would take.
+			if elapsed > 2*time.Second {
+				t.Errorf("took %v; matching should be linear in the input", elapsed)
+			}
+			checkAgainstStdlib(t, tc.pattern, tc.input)
+		})
 	}
 }
