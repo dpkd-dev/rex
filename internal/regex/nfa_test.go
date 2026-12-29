@@ -125,6 +125,15 @@ func TestCompile(t *testing.T) {
 				"2 match\n",
 		},
 		{
+			name:    "anchors are states that consume nothing",
+			pattern: "^a$",
+			want: "start 0\n" +
+				"0 begin -> 1\n" +
+				"1 rune 'a' -> 2\n" +
+				"2 end -> 3\n" +
+				"3 match\n",
+		},
+		{
 			name:    "star in the middle of a concat",
 			pattern: "ab*c",
 			want: "start 0\n" +

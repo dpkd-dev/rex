@@ -1,5 +1,7 @@
 package regex
 
+import "unicode/utf8"
+
 // machine holds the working memory for one run of the NFA simulation.
 //
 // Instead of trying one path through the NFA and backing up when it fails
@@ -18,12 +20,17 @@ type machine struct {
 	seen []int
 	gen  int
 
+	// input and pos let add check zero-width assertions (^ and $): pos is
+	// the byte offset that the list being built is waiting to read from.
+	input string
+	pos   int
+
 	matched bool
 }
 
-func newMachine(p *prog) *machine {
+func newMachine(p *prog, input string) *machine {
 	// gen starts at 1 so the zeroed seen slice means "not seen yet".
-	return &machine{prog: p, seen: make([]int, len(p.states)), gen: 1}
+	return &machine{prog: p, seen: make([]int, len(p.states)), gen: 1, input: input}
 }
 
 // add puts s into list, first following any arrows that consume no input, so
@@ -45,6 +52,18 @@ func (m *machine) add(list []*State, s *State) []*State {
 		// never goes in the list. Out first, so it keeps its priority.
 		list = m.add(list, s.Out)
 		return m.add(list, s.Out1)
+	case opBegin:
+		// An assertion consumes no input: it either lets the thread
+		// through right now, or the thread dies here.
+		if m.pos == 0 {
+			return m.add(list, s.Out)
+		}
+		return list
+	case opEnd:
+		if m.pos == len(m.input) {
+			return m.add(list, s.Out)
+		}
+		return list
 	case opMatch:
 		m.matched = true
 	}
@@ -68,15 +87,16 @@ func (s *State) consumes(r rune) bool {
 
 // match reports whether the NFA matches anywhere in input.
 func (p *prog) match(input string) bool {
-	m := newMachine(p)
-	clist := m.add(nil, p.start) // states we're in now
+	m := newMachine(p, input)
+	clist := m.add(nil, p.start) // states we're in now, at position 0
 	var nlist []*State           // states we'll be in after the next rune
 
-	// range over a string decodes UTF-8, so r is a whole rune, not a byte.
-	for _, r := range input {
-		if m.matched {
-			return true
-		}
+	for pos := 0; pos < len(input) && !m.matched; {
+		// Decode one rune. An invalid byte decodes as U+FFFD with width 1,
+		// the same as range over a string, and the same as Go's regexp.
+		r, width := utf8.DecodeRuneInString(input[pos:])
+		pos += width
+		m.pos = pos // nlist holds the states waiting at the new position
 		m.gen++
 		nlist = nlist[:0]
 		for _, s := range clist {

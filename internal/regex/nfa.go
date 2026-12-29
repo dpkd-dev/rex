@@ -18,6 +18,13 @@ const (
 	opClass
 	// opNop consumes nothing and moves to Out (an "epsilon" transition).
 	opNop
+	// opBegin consumes nothing and moves to Out, but only at the start of
+	// the input (^). It is a zero-width assertion: a condition on the
+	// position, not on a rune.
+	opBegin
+	// opEnd consumes nothing and moves to Out, but only at the end of the
+	// input ($).
+	opEnd
 	// opSplit consumes nothing and moves to both Out and Out1 at once.
 	// Out is the preferred branch, which will matter for match positions.
 	opSplit
@@ -104,6 +111,14 @@ func (c *compiler) compile(n Node) frag {
 		//  start --any rune in the class--> (dangling)
 		s := c.newState(opClass)
 		s.Class = n.Ranges
+		return frag{start: s, out: []**State{&s.Out}}
+
+	case Begin:
+		s := c.newState(opBegin)
+		return frag{start: s, out: []**State{&s.Out}}
+
+	case End:
+		s := c.newState(opEnd)
 		return frag{start: s, out: []**State{&s.Out}}
 
 	case Concat:
@@ -212,6 +227,10 @@ func (p *prog) dump() string {
 			fmt.Fprintf(&b, "%d class %s -> %d\n", s.id, s.Class, s.Out.id)
 		case opNop:
 			fmt.Fprintf(&b, "%d nop -> %d\n", s.id, s.Out.id)
+		case opBegin:
+			fmt.Fprintf(&b, "%d begin -> %d\n", s.id, s.Out.id)
+		case opEnd:
+			fmt.Fprintf(&b, "%d end -> %d\n", s.id, s.Out.id)
 		case opSplit:
 			fmt.Fprintf(&b, "%d split -> %d, %d\n", s.id, s.Out.id, s.Out1.id)
 		case opMatch:

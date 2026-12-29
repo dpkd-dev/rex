@@ -42,6 +42,13 @@ type Class struct {
 	Ranges charClass
 }
 
+// Begin matches the empty string at the start of the input (^).
+type Begin struct{}
+
+// End matches the empty string at the end of the input ($). Unlike Perl,
+// it doesn't also match before a final newline; Go's regexp doesn't either.
+type End struct{}
+
 // Concat matches each of Subs in order. It always has at least two elements;
 // the parser returns the single element itself instead of a one-element Concat.
 type Concat struct {
@@ -73,6 +80,9 @@ type Quest struct {
 func (Empty) String() string { return "empty" }
 
 func (Any) String() string { return "any" }
+
+func (Begin) String() string { return "begin" }
+func (End) String() string   { return "end" }
 
 func (n Class) String() string { return "class{" + n.Ranges.String() + "}" }
 

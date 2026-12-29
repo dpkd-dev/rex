@@ -9,7 +9,7 @@ import (
 // metaChars are characters with special meaning in regex syntax. Until each one
 // is implemented, the parser rejects it rather than silently treating it as a
 // literal, which would give wrong answers instead of a clear error.
-const metaChars = `{}^$`
+const metaChars = `{}`
 
 // parser is a recursive-descent parser: one method per grammar rule, each
 // calling the rule below it. The full grammar (lowest precedence first) will be:
@@ -23,7 +23,7 @@ const metaChars = `{}^$`
 // parseRepeat, which calls parseAtom. So in "ab|cd", parseConcat has already grouped "ab" and "cd" before
 // parseAlt sees the '|', giving (ab)|(cd) rather than a(b|c)d.
 //
-// For now repeat has no {n,m}, and atoms have no anchors.
+// For now repeat has no {n,m}.
 type parser struct {
 	src   string
 	pos   int // byte offset of the next unread rune
@@ -144,7 +144,7 @@ func (p *parser) parseRepeat() (Node, error) {
 }
 
 // parseAtom parses a single literal rune, '.', an escape, a character class,
-// or a parenthesized group. A ']' outside a class is a literal, as in Go.
+// an anchor (^ or $), or a parenthesized group. A ']' outside a class is a literal, as in Go.
 func (p *parser) parseAtom() (Node, error) {
 	r, size := utf8.DecodeRuneInString(p.src[p.pos:])
 	if r == utf8.RuneError && size == 1 {
@@ -188,6 +188,14 @@ func (p *parser) parseAtom() (Node, error) {
 
 	case r == '[':
 		return p.parseClass()
+
+	case r == '^':
+		p.pos += size
+		return Begin{}, nil
+
+	case r == '$':
+		p.pos += size
+		return End{}, nil
 
 	case r == '*' || r == '+' || r == '?':
 		// parseRepeat consumes quantifiers after an atom, so one here has

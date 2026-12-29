@@ -95,6 +95,17 @@ func TestParse(t *testing.T) {
 		{"shorthand in class", `[\dx]`, "class{'0'-'9','x'}"},
 		{"negated shorthand in negated class", `[^\D]`, "class{'0'-'9'}"},
 		{"close bracket outside class is literal", "a]", "cat{'a',']'}"},
+
+		// Anchors
+		{"caret", "^", "begin"},
+		{"dollar", "$", "end"},
+		{"anchored both ends", "^abc$", "cat{begin,'a','b','c',end}"},
+		{"anchor in alternation", "^a|b$", "alt{cat{begin,'a'},cat{'b',end}}"},
+		{"anchor in group", "(^|x)a", "cat{alt{begin,'x'},'a'}"},
+		{"anchor in the middle", "a^b", "cat{'a',begin,'b'}"},
+		{"quantified anchor", "^*a", "cat{star{begin},'a'}"},
+		{"caret in class is not an anchor", "[$]", "class{'$'}"},
+		{"escaped anchors", `\^\$`, "cat{'^','$'}"},
 		{"deep nesting within the limit", strings.Repeat("(", 1000) + "a" + strings.Repeat(")", 1000), "'a'"},
 	}
 	for _, tc := range tests {
@@ -168,9 +179,7 @@ func TestParseErrors(t *testing.T) {
 
 		// Metacharacters are rejected until their milestone implements them.
 		{"braces not supported yet", "a{2}", 1, "'{' is not supported yet"},
-		{"caret not supported yet", "^a", 0, "'^' is not supported yet"},
-		{"dollar not supported yet", "a$", 1, "'$' is not supported yet"},
-		{"unsupported inside a group", "(a$)", 2, "'$' is not supported yet"},
+		{"unsupported inside a group", "(a{)", 2, "'{' is not supported yet"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
