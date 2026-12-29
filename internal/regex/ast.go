@@ -41,6 +41,13 @@ type Concat struct {
 	Subs []Node
 }
 
+// Alternate matches any one of Subs. It always has at least two elements.
+// The order matters later: when two alternatives both match, the earlier one
+// wins (leftmost-first, as in Perl and Go's regexp).
+type Alternate struct {
+	Subs []Node
+}
+
 func (Empty) String() string { return "empty" }
 
 func (Any) String() string { return "any" }
@@ -50,6 +57,8 @@ func (Any) String() string { return "any" }
 func (n Literal) String() string { return strconv.QuoteRune(n.R) }
 
 func (n Concat) String() string { return "cat{" + joinNodes(n.Subs) + "}" }
+
+func (n Alternate) String() string { return "alt{" + joinNodes(n.Subs) + "}" }
 
 func joinNodes(nodes []Node) string {
 	parts := make([]string, len(nodes))

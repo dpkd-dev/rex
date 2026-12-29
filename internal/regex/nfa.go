@@ -16,6 +16,9 @@ const (
 	opAny
 	// opNop consumes nothing and moves to Out (an "epsilon" transition).
 	opNop
+	// opSplit consumes nothing and moves to both Out and Out1 at once.
+	// Out is the preferred branch, which will matter for match positions.
+	opSplit
 	// opMatch means the whole pattern has matched.
 	opMatch
 )
@@ -23,7 +26,7 @@ const (
 // State is one state of a Thompson NFA.
 //
 // In Thompson's construction every state has at most two outgoing arrows, so
-// two pointer fields are enough. Out1 is unused until alternation (M2).
+// two pointer fields are enough. Only opSplit uses Out1.
 type State struct {
 	Op   opcode
 	R    rune
@@ -105,6 +108,35 @@ func (c *compiler) compile(n Node) frag {
 		}
 		return f
 
+	case Alternate:
+		// a|b|c becomes a chain of two-way splits, built from the right:
+		//
+		//	split --> a --> (dangling)
+		//	  \
+		//	   split --> b --> (dangling)
+		//	     \
+		//	      c --> (dangling)
+		//
+		// Each alternative's dangling arrows stay dangling, so whatever comes
+		// after the alternation follows all of them.
+		subs := make([]frag, len(n.Subs))
+		for i, sub := range n.Subs {
+			subs[i] = c.compile(sub)
+		}
+		f := subs[len(subs)-1]
+		for i := len(subs) - 2; i >= 0; i-- {
+			s := c.newState(opSplit)
+			s.Out = subs[i].start // earlier alternative is preferred
+			s.Out1 = f.start
+			// Build a new slice rather than append to subs[i].out, so two
+			// fragments can never share (and overwrite) one backing array.
+			out := make([]**State, 0, len(subs[i].out)+len(f.out))
+			out = append(out, subs[i].out...)
+			out = append(out, f.out...)
+			f = frag{start: s, out: out}
+		}
+		return f
+
 	default:
 		panic(fmt.Sprintf("regex: compile: unknown node type %T", n))
 	}
@@ -128,6 +160,8 @@ func (p *prog) dump() string {
 			fmt.Fprintf(&b, "%d any -> %d\n", s.id, s.Out.id)
 		case opNop:
 			fmt.Fprintf(&b, "%d nop -> %d\n", s.id, s.Out.id)
+		case opSplit:
+			fmt.Fprintf(&b, "%d split -> %d, %d\n", s.id, s.Out.id, s.Out1.id)
 		case opMatch:
 			fmt.Fprintf(&b, "%d match\n", s.id)
 		}

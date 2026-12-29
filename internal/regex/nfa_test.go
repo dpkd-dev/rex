@@ -47,6 +47,48 @@ func TestCompile(t *testing.T) {
 				"2 rune 'c' -> 3\n" +
 				"3 match\n",
 		},
+		{
+			// Both alternatives' dangling arrows are patched to match.
+			name:    "alternation is a split",
+			pattern: "a|b",
+			want: "start 2\n" +
+				"0 rune 'a' -> 3\n" +
+				"1 rune 'b' -> 3\n" +
+				"2 split -> 0, 1\n" +
+				"3 match\n",
+		},
+		{
+			// Splits are chained from the right: split(a, split(b, c)).
+			name:    "three alternatives chain two splits",
+			pattern: "a|b|c",
+			want: "start 4\n" +
+				"0 rune 'a' -> 5\n" +
+				"1 rune 'b' -> 5\n" +
+				"2 rune 'c' -> 5\n" +
+				"3 split -> 1, 2\n" +
+				"4 split -> 0, 3\n" +
+				"5 match\n",
+		},
+		{
+			// Both branches of the group lead to the 'c' after it.
+			name:    "group followed by literal",
+			pattern: "(a|b)c",
+			want: "start 2\n" +
+				"0 rune 'a' -> 3\n" +
+				"1 rune 'b' -> 3\n" +
+				"2 split -> 0, 1\n" +
+				"3 rune 'c' -> 4\n" +
+				"4 match\n",
+		},
+		{
+			name:    "empty alternative is a nop branch",
+			pattern: "a|",
+			want: "start 2\n" +
+				"0 rune 'a' -> 3\n" +
+				"1 nop -> 3\n" +
+				"2 split -> 0, 1\n" +
+				"3 match\n",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

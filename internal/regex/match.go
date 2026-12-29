@@ -28,6 +28,10 @@ func newMachine(p *prog) *machine {
 
 // add puts s into list, first following any arrows that consume no input, so
 // that list only ever holds states that are waiting for a rune (or opMatch).
+// The set of states reachable this way is called the "epsilon closure".
+//
+// The seen check also stops infinite loops: once quantifiers exist, epsilon
+// arrows can form a cycle, and add will visit each state at most once per step.
 func (m *machine) add(list []*State, s *State) []*State {
 	if m.seen[s.id] == m.gen {
 		return list
@@ -36,6 +40,11 @@ func (m *machine) add(list []*State, s *State) []*State {
 	switch s.Op {
 	case opNop:
 		return m.add(list, s.Out)
+	case opSplit:
+		// Follow both branches; neither consumes input, so the split itself
+		// never goes in the list. Out first, so it keeps its priority.
+		list = m.add(list, s.Out)
+		return m.add(list, s.Out1)
 	case opMatch:
 		m.matched = true
 	}

@@ -49,6 +49,46 @@ func TestMatchString(t *testing.T) {
 		{"dot matches an invalid UTF-8 byte", "a.b", "a\xffb", true},
 		{"dot at end of pattern", "ab.", "ab", false},
 		{"dot at start of pattern", ".b", "b", false},
+
+		// Alternation
+		{"bar, first alternative", "a|b", "a", true},
+		{"bar, second alternative", "a|b", "b", true},
+		{"bar, neither", "a|b", "c", false},
+		{"bar, empty input", "a|b", "", false},
+		{"words", "cat|dog", "hotdog", true},
+		{"word prefix only", "cat|dog", "ca do", false},
+		{"three alternatives, last one", "a|b|c", "xxc", true},
+		{"alternatives sharing a prefix", "abc|abd", "abd", true},
+		{"shared prefix, both fail late", "abc|abd", "abe", false},
+		{"one alternative is a prefix of another", "ab|abc", "abc", true},
+		{"identical alternatives", "a|a", "a", true},
+		{"dot as an alternative skips newline", "a|.", "\n", false},
+		{"multi-byte alternatives", "é|ü", "über", true},
+
+		// Precedence: ab|cd means (ab)|(cd), not a(b|c)d.
+		{"precedence, second whole alternative", "ab|cd", "xcd", true},
+		{"precedence, not a(b|c)d", "ab|cd", "ac", false},
+
+		// Grouping
+		{"group in middle", "a(b|c)d", "acd", true},
+		{"group in middle, other branch", "a(b|c)d", "abd", true},
+		{"group needs the rest", "a(b|c)d", "ab", false},
+		{"group, wrong branch", "a(b|c)d", "aed", false},
+		{"two groups", "(a|b)(c|d)", "bd", true},
+		{"two groups, wrong order", "(a|b)(c|d)", "da", false},
+		{"nested groups", "((a|b)|c)d", "cd", true},
+		{"duplicate states in one step", "(a|a)(a|a)", "aa", true},
+		{"group around concat", "(ab)c", "abc", true},
+		{"group around concat, split", "(ab)c", "acb", false},
+
+		// Empty alternatives and groups match the empty string.
+		{"empty group, empty input", "()", "", true},
+		{"empty group in concat", "a()b", "ab", true},
+		{"empty right alternative", "a|", "", true},
+		{"empty right alternative, any input", "a|", "xyz", true},
+		{"optional by empty alternative", "(|a)b", "b", true},
+		{"optional by empty alternative, taken", "x(|a)b", "xab", true},
+		{"optional by empty alternative, wrong rune", "x(|a)b", "xcb", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
