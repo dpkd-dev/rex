@@ -41,6 +41,18 @@ The engine (`internal/regex`) provides `Compile`, `CompileOptions` (with case-in
 
 The CLI reads standard input when no file (or `-`) is given, prefixes lines with the file name when searching several files, and exits with status 0 if a line was printed, 1 if none, and 2 on error. Short flags can be combined (`-in`) and may come after the pattern.
 
+## Download
+
+Prebuilt binaries are on the [latest release](https://github.com/dpkd-dev/rex/releases/latest), for Linux (amd64, arm64), macOS (amd64, arm64) and Windows (amd64), together with a `checksums.txt` of their SHA-256 hashes. For example, on Linux amd64:
+
+```
+curl -LO https://github.com/dpkd-dev/rex/releases/latest/download/rex-linux-amd64
+curl -LO https://github.com/dpkd-dev/rex/releases/latest/download/checksums.txt
+sha256sum --check --ignore-missing checksums.txt
+chmod +x rex-linux-amd64
+./rex-linux-amd64 -h
+```
+
 ## Install and quick start
 
 Requires Go 1.27.5 or newer.

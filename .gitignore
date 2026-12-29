@@ -1,2 +1,3 @@
 # Binary built by: go build -o rex ./cmd/rex
 /rex
+dist/
